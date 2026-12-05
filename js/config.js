@@ -1,5 +1,5 @@
 export const CFG = Object.freeze({
-  version: '1.57.0',
+  version: '1.58.0',
   keys: Object.freeze({
     theme:             'fmc_theme_v1',
     vehicles:          'fmc_vehicles_v1',
@@ -104,6 +104,13 @@ export const CFG = Object.freeze({
   nominatim:         'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1',
   vehicleIcons:      ['🚗', '🚙', '🚕', '🚌', '🏎️', '🛻', '🚐', '🚑'],
   changelog: Object.freeze([
+    Object.freeze({
+      version: '1.58.0',
+      date: '2026-12-05',
+      items: Object.freeze([
+        'מעבר לטלפון חדש: הגדרות ← "מעבר לטלפון חדש וגיבוי". שולחים קובץ אחד בבלוטות, Quick Share או וואטסאפ, ובטלפון החדש לוחצים "קבל מהטלפון הישן". עוברים הרכבים, החניות, ההיסטוריה וההגדרות; את ההרשאות מאשרים מחדש בטלפון החדש',
+      ]),
+    }),
     Object.freeze({
       version: '1.57.0',
       date: '2026-11-23',

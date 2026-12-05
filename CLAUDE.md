@@ -352,7 +352,7 @@ Pages origin; the APK's WebView serves from Capacitor's own local origin
 would require a server (explicitly out of scope here). The **backup/restore**
 feature (`#exportData()`/`#importData()` in `js/app.js`, `Store.exportAll()`/
 `importAll()` in `js/store.js`) is the deliberate workaround: a manual JSON export
-from one installation, imported into the other — not automatic sync.
+from one installation, imported into the other — not automatic sync. Since v1.58.0 the same pair of buttons is the **"move to a new phone"** flow (Settings → "מעבר לטלפון חדש וגיבוי": "📲 שלח לטלפון החדש" = export through the share sheet, "📥 קבל מהטלפון הישן" = import), with two-step instructions; permissions are re-granted on the new phone.
 
 **Why**: the PWA's Bluetooth auto-start/auto-end relies on
 `navigator.mediaDevices.enumerateDevices()` + `devicechange` as a *proxy* for "car BT
@@ -2348,6 +2348,7 @@ round-trip, before the next stage builds on it.
 - [ ] **Android APK (v1.57.0, updates): with an OLDER build installed and a newer release published, Settings → "עדכוני אפליקציה" → "בדוק עדכונים" opens "גרסה X זמינה" with the release notes. "הורד והתקן" shows a progress bar, then Android's installer; after installing, the app reopens on the new version with all vehicles/history intact.** First time: the app opens "install unknown apps" settings and says to press again after allowing. With the latest build installed the button says "✅ האפליקציה מעודכנת"; with no network, "לא ניתן לבדוק עדכונים כעת" — never "מעודכנת"
 - [ ] Android APK (v1.57.0): the `UPDATE` diagnostic-log category shows the check ("installed … latest …") and the download result; a `checksum MISMATCH` line means the downloaded file was discarded, not installed
 - [ ] Android APK (v1.57.0): "שתף בוואטסאפ" opens WhatsApp's chooser with the text; "שתף במייל" opens the mail app with subject and body; both texts contain the APK link and the browser link. PWA: same two buttons work in the browser; the update dialog's "עדכן עכשיו" reloads into the new version
+- [ ] Android APK (v1.58.0): on two real phones, "📲 שלח לטלפון החדש" -> Bluetooth/Quick Share -> on the new phone "📥 קבל מהטלפון הישן" -> vehicles, parkings, history and settings appear; permissions are asked again
 - [ ] CI (v1.57.0): after a push to `main`, the Releases page has `v<versionName>` with `FindMyCar.apk` and the CHANGELOG notes, and `releases/latest/download/FindMyCar.apk` downloads it
 - [ ] Android APK (v1.56.0): reconnect to the car's Bluetooth after a disconnect — the home-screen offer disappears (the car is about to move)
 - [ ] Android APK (v1.46.0): disconnect and then stay in the car / drive on (a red light or tunnel drop) — the notification still arrives immediately (the intended tradeoff), but within moments of the car resuming vehicle speed it must be WITHDRAWN from the shade — check the `WALK` category shows "withdrew the parking suggestion ... still moving at vehicle speed", and no `walkAwayModal` appears if you open the app right after
