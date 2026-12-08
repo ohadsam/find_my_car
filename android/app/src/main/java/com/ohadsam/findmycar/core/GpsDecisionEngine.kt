@@ -125,6 +125,52 @@ object GpsDecisionEngine {
     }
 
     /**
+     * The speed the drive-away detector may trust (v1.60.0): a speed that the
+     * measured movement BACKS UP, or null.
+     *
+     * Why this exists: the platform's reported speed was believed on its own.
+     * Reported speed comes from Doppler/chipset processing and is sometimes
+     * simply wrong — a phone lying still reports 10+ m/s for a moment, outdoors
+     * as well as in — and two such readings in a row were enough "vehicle
+     * evidence" for the app to announce "your car seems to be driving" while
+     * nothing moved (reported from several different places, not only home).
+     * A car really travelling at v covers about v*dt metres between fixes, so a
+     * reported speed whose measured displacement is far smaller than that is
+     * contradicted by the position and is thrown away (unknown, not "zero").
+     *
+     * Rules, each load-bearing:
+     *  - Nothing is trusted until the baseline is at least [minIntervalMs] old —
+     *    over a shorter interval the displacement says nothing either way, so
+     *    an unverifiable reported speed is unknown rather than evidence.
+     *  - A reported speed needs [movedRawMeters] >= [minConsistency] * v * dt.
+     *    The ratio is generous (a real drive is ~1.0; curves and GPS error eat
+     *    a little), because a gate stricter than reality would disarm detection
+     *    on real drives, the v1.42.0 lesson.
+     *  - With no reported speed, fall back to the displacement itself, but only
+     *    the part that lies beyond the two fixes' error circles
+     *    ([movedBeyondErrorMeters]; null when it does not).
+     * Depends on where the user has been in no way, so it cannot disarm
+     * detection on its own: a real departure satisfies it trivially.
+     */
+    fun corroboratedSpeed(
+        reportedSpeed: Double?,
+        movedRawMeters: Double?,
+        movedBeyondErrorMeters: Double?,
+        msSincePrev: Long?,
+        minIntervalMs: Long,
+        minConsistency: Double,
+    ): Double? {
+        if (msSincePrev == null || msSincePrev <= 0L || msSincePrev < minIntervalMs) return null
+        if (movedRawMeters == null || movedRawMeters.isNaN() || movedRawMeters < 0.0) return null
+        val seconds = msSincePrev / 1000.0
+        if (reportedSpeed != null && !reportedSpeed.isNaN() && reportedSpeed > 0.0) {
+            return if (movedRawMeters >= minConsistency * reportedSpeed * seconds) reportedSpeed else null
+        }
+        val beyond = movedBeyondErrorMeters ?: return null
+        return if (beyond.isNaN() || beyond < 0.0) null else beyond / seconds
+    }
+
+    /**
      * @param speedThreshold m/s at or above which travel is taken to be
      *   vehicular. Set above walking and running — which is all it has to
      *   exclude — and NOT at a "proper driving speed": city traffic spends most

@@ -606,6 +606,23 @@ step broken or skipped:
 - Confirm none of these gates reads where the user came from or raises
   `gpsSpeedThreshold` (the v1.42.0 lesson: no gate that can disarm real detection).
 
+## 4m. A reported speed must be corroborated (v1.60.0)
+
+- Confirm `ParkingForegroundService.onLocationShadow()` feeds `checkSpeed` and the
+  drive attribution from `GpsDecisionEngine.corroboratedSpeed(...)` (`driveSpeed`),
+  NOT from `effectiveSpeed` — which stays only for the walk-away path — and drops a
+  reported speed whose `speedAccuracyMetersPerSecond` exceeds `GPS_MAX_SPEED_ACCURACY_MPS`
+  (guarded to API 26+; minSdk is 22).
+- Confirm every interval in that function is measured from `fixWallTime(location, ...)`
+  (the fix's own time), never from `System.currentTimeMillis()` at delivery.
+- Confirm `js/app.js` `#effectiveSpeed` returns null for a reported speed when the
+  interval is under `gpsDerivedSpeedMinIntervalMs` or the movement is under
+  `gpsSpeedMinConsistency × speed × dt`, and `#onPosition` passes `pos.timestamp`.
+- Confirm `GPS_SPEED_MIN_CONSISTENCY` equals `CFG.gpsSpeedMinConsistency` (0.6) and that
+  no new gate depends on where the user came from or raises `gpsSpeedThreshold`.
+- Confirm `GpsDecisionEngineTest` still has the `corroboratedSpeed` cases, including "a real
+  slow drive is not disarmed", and the heartbeat carries `badSpeeds=`.
+
 ## 4k. In-app update + sharing (v1.57.0)
 
 - Confirm `android/app/build.gradle` `versionName` equals `js/config.js` `version` —

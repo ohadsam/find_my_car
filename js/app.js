@@ -629,6 +629,8 @@ class FindMyCarApp {
 
   #onPosition(pos) {
     const { latitude: lat, longitude: lng, accuracy, speed } = pos.coords;
+    // The FIX's own time, not the moment this callback ran (v1.60.0) — see #effectiveSpeed.
+    const at = Number.isFinite(pos.timestamp) && pos.timestamp > 0 ? pos.timestamp : Date.now();
     this.#state.userPos = { lat, lng, accuracy };
     this.#map.updateUserMarker(lat, lng);
     this.#ui.updateDistance(this.#state);
@@ -640,7 +642,9 @@ class FindMyCarApp {
     // CFG.gpsMaxFixAccuracyM. Mirrors ParkingForegroundService.onLocationShadow.
     const acc = Number.isFinite(accuracy) ? accuracy : 0;
     if (acc > CFG.gpsMaxFixAccuracyM) return;
-    this.#checkGpsSpeed(this.#effectiveSpeed(speed, lat, lng, acc), lat, lng);
+    const prevAt = this.#state.gpsPrevFix?.at;
+    if (prevAt !== undefined && at < prevAt) return; // out of order: older than the baseline
+    this.#checkGpsSpeed(this.#effectiveSpeed(speed, lat, lng, acc, at), lat, lng, at);
     this.#checkGpsDistance(lat, lng, acc);
   }
 
@@ -1881,9 +1885,13 @@ class FindMyCarApp {
   // exactly why #checkGpsDistance used to have no speed condition at all.
   // Deriving from the distance and time between consecutive fixes removes that
   // dependency, so requiring speed evidence can't disable detection on them.
-  #effectiveSpeed(reported, lat, lng, acc = 0) {
+  // v1.60.0: a reported speed is only believed when the measured movement
+  // backs it up (CFG.gpsSpeedMinConsistency) — see
+  // GpsDecisionEngine.corroboratedSpeed for why — and intervals are measured
+  // between the fixes' own timestamps, not between callbacks.
+  #effectiveSpeed(reported, lat, lng, acc = 0, at = Date.now()) {
     const prev    = this.#state.gpsPrevFix;
-    const now     = Date.now();
+    const now     = at;
     const elapsed = prev ? now - prev.at : null;
     const moved   = prev ? Utils.distance(lat, lng, prev.lat, prev.lng) : null;
     // A displacement inside the two fixes' combined error circles cannot be
@@ -1896,7 +1904,12 @@ class FindMyCarApp {
     if (elapsed === null || elapsed >= CFG.gpsDerivedSpeedMinIntervalMs) {
       this.#state.gpsPrevFix = { lat, lng, at: now, acc };
     }
-    if (reported !== null && reported !== undefined && !Number.isNaN(reported) && reported > 0) return reported;
+    if (reported !== null && reported !== undefined && !Number.isNaN(reported) && reported > 0) {
+      // Unverifiable over a short interval, and contradicted by the position
+      // when the phone barely moved: unknown, not evidence.
+      if (elapsed === null || elapsed < CFG.gpsDerivedSpeedMinIntervalMs) return null;
+      return moved >= CFG.gpsSpeedMinConsistency * reported * (elapsed / 1000) ? reported : null;
+    }
     // Consecutive fixes seconds apart are dominated by GPS jitter — 20m of
     // error over 1s reads as 20 m/s, past the vehicle threshold — so too short
     // an interval is reported as unknown rather than as fabricated evidence.
@@ -1911,11 +1924,11 @@ class FindMyCarApp {
   // light, which would make a 2-minute requirement unreachable in city driving.
   // The threshold is deliberately only just above running, not at a "real
   // driving speed" — see CLAUDE.md "Vehicle-movement detection" (v1.42.0).
-  #checkGpsSpeed(speed, lat, lng) {
+  #checkGpsSpeed(speed, lat, lng, at = Date.now()) {
     if (!this.#gpsTarget(lat, lng) || this.#state.gpsEndSuggested) return;
     if (!this.#getGpsSettings().enabled) return;
 
-    const now = Date.now();
+    const now = at;
 
     // Expire stale evidence FIRST, before the unknown-speed return below:
     // going stale is a function of elapsed time, not of whether this

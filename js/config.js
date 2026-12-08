@@ -1,5 +1,5 @@
 export const CFG = Object.freeze({
-  version: '1.59.0',
+  version: '1.60.0',
   keys: Object.freeze({
     theme:             'fmc_theme_v1',
     vehicles:          'fmc_vehicles_v1',
@@ -31,6 +31,7 @@ export const CFG = Object.freeze({
   gpsSpeedSampleCapMs:  15000,  // ms ceiling on how much any single sample may add, so one fast fix after a long gap can't fill the accumulator at once
   gpsDerivedSpeedMinIntervalMs: 5000, // ms — shortest interval a speed may be DERIVED over when the device reports none; below this, GPS jitter (20m of error 1s apart reads as 20 m/s) would fabricate vehicle evidence
   gpsMaxFixAccuracyM:   50,     // m — a fix less accurate than this decides nothing (v1.59.0): indoors the GPS yields rare, badly-wrong positions whose derived speed and distance fabricated "your car seems to be driving" while the phone sat at home. Mirrors GPS_MAX_FIX_ACCURACY_M in ParkingForegroundService.kt
+  gpsSpeedMinConsistency: 0.6,  // (v1.60.0) a reported speed is believed only if the measured movement is at least this fraction of speed*time — the receiver sometimes reports 10+ m/s for a phone lying still, outdoors too. Mirrors GPS_SPEED_MIN_CONSISTENCY (the Kotlin side also drops speeds the receiver itself calls uncertain, GPS_MAX_SPEED_ACCURACY_MPS, which the web API does not expose)
   gpsDistanceConfirmations: 2,  // consecutive qualifying far fixes the distance trigger needs (v1.59.0) — one position jump is not a departure. Mirrors GPS_DISTANCE_CONFIRMATIONS
   gpsEvidenceTtlMs:     600000, // ms (10 min) — accumulated evidence expires after this long with no further above-threshold sample, so one ride early in a parking session can't leave the distance trigger armed for a plain walk hours later
   // Walk-away parking suggestion (Bluetooth disconnect -> offer to save the
@@ -106,6 +107,16 @@ export const CFG = Object.freeze({
   nominatim:         'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1',
   vehicleIcons:      ['🚗', '🚙', '🚕', '🚌', '🏎️', '🛻', '🚐', '🚑'],
   changelog: Object.freeze([
+    Object.freeze({
+      version: '1.60.0',
+      date: '2026-12-08',
+      items: Object.freeze([
+        'תיקון להודעה "נראה שהרכב בנסיעה" שקפצה גם כשהטלפון עמד במקום, גם מחוץ לבית: האפליקציה כבר לא מאמינה למהירות שהמקלט מדווח אם התנועה בפועל לא מתאימה לה',
+        'מהירות נבדקת מול המרחק שבפועל נעשה בין שתי קליטות, וקליטה שהמקלט עצמו מגדיר כלא בטוחה נזרקת',
+        'הזמן נמדד לפי רגע הקליטה עצמה ולא לפי רגע ההגעה שלה — קליטות שמגיעות באיחור ובקבוצות כבר לא נראות כנסיעה מהירה',
+        'בלוג האבחון, בשורת הדופק של השירות, מופיע badSpeeds= כשנזרקו קריאות מהירות סותרות',
+      ]),
+    }),
     Object.freeze({
       version: '1.59.0',
       date: '2026-12-08',

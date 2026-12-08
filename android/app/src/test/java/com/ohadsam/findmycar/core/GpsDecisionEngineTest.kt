@@ -440,4 +440,56 @@ class GpsDecisionEngineTest {
         assertNull(distanceDecision)
         assertEquals(afterSpeed, afterDistance)
     }
+
+    // ── corroboratedSpeed (v1.60.0) ──────────────────────────────
+
+    private fun corroborated(reported: Double?, moved: Double?, beyond: Double?, elapsed: Long?) =
+        GpsDecisionEngine.corroboratedSpeed(reported, moved, beyond, elapsed, minInterval, 0.6)
+
+    @Test
+    fun `a reported speed backed by real movement is believed`() {
+        // 12 m/s over 6s = 72m expected; 70m measured.
+        assertEquals(12.0, corroborated(12.0, 70.0, 70.0, 6000L)!!, 0.0001)
+    }
+
+    @Test
+    fun `a reported vehicle speed on a phone that did not move is thrown away`() {
+        // The receiver claims 14 m/s, the position moved 8m in 6s: standing still.
+        assertNull(corroborated(14.0, 8.0, null, 6000L))
+    }
+
+    @Test
+    fun `a reported speed cannot be checked over a short interval, so it is unknown`() {
+        assertNull(corroborated(14.0, 50.0, 50.0, 3000L))
+        assertNull(corroborated(14.0, 50.0, 50.0, null))
+    }
+
+    @Test
+    fun `a real slow drive is not disarmed - modest shortfall still passes`() {
+        // 8 m/s over 6s = 48m expected; a curved path measures 36m (75%).
+        assertEquals(8.0, corroborated(8.0, 36.0, null, 6000L)!!, 0.0001)
+    }
+
+    @Test
+    fun `without a reported speed only movement beyond the error circles counts`() {
+        assertEquals(10.0, corroborated(null, 60.0, 60.0, 6000L)!!, 0.0001)
+        assertNull(corroborated(null, 60.0, null, 6000L))
+        assertNull(corroborated(0.0, 60.0, null, 6000L))
+    }
+
+    @Test
+    fun `a stationary phone with two spurious fast readings builds no evidence`() {
+        // The v1.60.0 scenario end to end: every reading is contradicted, so the
+        // speed check never sees a known speed and the accumulator stays empty.
+        var state = GpsDecisionState()
+        var now = 0L
+        repeat(6) {
+            now += 6000L
+            val v = corroborated(15.0, 5.0, null, 6000L)
+            val (next, decision) = speed(state, v, now)
+            state = next
+            assertNull(decision)
+        }
+        assertEquals(0L, state.speedAccumMs)
+    }
 }

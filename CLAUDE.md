@@ -1276,6 +1276,29 @@ seconds; only isolated noise fails them. If a real drive ever fails to fire agai
 the heartbeat's `poorFixes=` and `vehEvid=` say which gate held it back — raise
 `GPS_MAX_FIX_ACCURACY_M` before touching the speed bar.
 
+**Fifth round (v1.60.0) — a reported speed is not evidence until the movement agrees.**
+v1.59.0 still left it firing "in other places too, with no movement". Every gate
+above trusted `Location.getSpeed()` as it came; the receiver sometimes reports
+10+ m/s for a phone lying still (Doppler glitches, outdoors as well), two such
+readings in a row passed the continuity rule, and with a car parked far from
+the phone the distance condition was already true — so ~10s of "evidence" was
+the only thing between a stationary phone and the notification.
+- **`GpsDecisionEngine.corroboratedSpeed`** (used by drive-away only, via
+  `ParkingForegroundService`; walk-away keeps `effectiveSpeed`): a reported
+  speed counts only if the measured displacement is at least
+  `GPS_SPEED_MIN_CONSISTENCY` (0.6) × speed × dt, over an interval of at least
+  `GPS_DERIVED_SPEED_MIN_INTERVAL_MS`; otherwise it is unknown. A real drive
+  satisfies it by definition (displacement ≈ speed × dt), so it can never
+  disarm real detection — the v1.42.0 rule for any new gate.
+- A speed the receiver itself calls uncertain (`speedAccuracyMetersPerSecond`
+  > 3, API 26+) is dropped (`GPS_MAX_SPEED_ACCURACY_MPS`; no web equivalent).
+- **Time comes from the fix, not from the callback**: `fixWallTime()` (native)
+  / `pos.timestamp` (PWA). Fixes can be delivered late and in bursts; intervals
+  taken between deliveries made a minute of movement look like one second.
+- The heartbeat shows `badSpeeds=` (reported vehicle speeds thrown away as
+  contradicted) next to `poorFixes=`, so "fires with no movement" is decidable
+  from one line: `badSpeeds>0` = the receiver was lying, this gate caught it.
+
 ### Walk-away parking suggestion (`WalkAwayEngine` + `WalkAwayDetector`)
 
 `bluetoothAutoStart` saves a parking the instant the Bluetooth link drops.
@@ -2390,6 +2413,7 @@ round-trip, before the next stage builds on it.
 - [ ] Android APK (v1.58.0): on two real phones, "📲 שלח לטלפון החדש" -> Bluetooth/Quick Share -> on the new phone "📥 קבל מהטלפון הישן" -> vehicles, parkings, history and settings appear; permissions are asked again
 - [ ] CI (v1.57.0): after a push to `main`, the Releases page has `v<versionName>` with `FindMyCar.apk` and the CHANGELOG notes, and `releases/latest/download/FindMyCar.apk` downloads it
 - [ ] **Android APK (v1.59.0): park the car 200-350m from home, go inside and leave the phone indoors for an evening (GPS drive-away ON). No "🚗 מזוהה נסיעה" notification may appear.** In the `SERVICE` heartbeats, `vehEvid` stays 0s and `poorFixes=` shows ignored fixes when the GPS wakes. Then drive away for real: the suggestion must still arrive within a minute or two — if it does not, read `poorFixes=`/`vehEvid=` before changing anything
+- [ ] **Android APK (v1.60.0): leave the phone still (on a table, outdoors too, with a parked car far away) for an evening with GPS drive-away ON — no "🚗 מזוהה נסיעה" notification. `SERVICE` heartbeats show `vehEvid=0s`, and `badSpeeds=` appears whenever the receiver reported a vehicle speed the position did not back up.** Then drive away for real — the suggestion must still arrive within a minute or two (if not, read `badSpeeds=`/`poorFixes=`/`vehEvid=` before touching any threshold)
 - [ ] Android APK (v1.56.0): reconnect to the car's Bluetooth after a disconnect — the home-screen offer disappears (the car is about to move)
 - [ ] Android APK (v1.46.0): disconnect and then stay in the car / drive on (a red light or tunnel drop) — the notification still arrives immediately (the intended tradeoff), but within moments of the car resuming vehicle speed it must be WITHDRAWN from the shade — check the `WALK` category shows "withdrew the parking suggestion ... still moving at vehicle speed", and no `walkAwayModal` appears if you open the app right after
 - [ ] Android APK (v1.46.0): disconnect, then sit in the car for a few minutes before getting out — the notification is already showing from the moment of disconnect (not delayed until you get out), and must still be there (not withdrawn), since sitting still never crosses the abort-speed threshold
