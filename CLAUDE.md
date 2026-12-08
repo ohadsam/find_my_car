@@ -1237,6 +1237,45 @@ suggested" is decidable from one line rather than being the new ambiguous silenc
 **Unchanged**: the suggestion still always requires confirmation and never ends a
 parking by itself, and the 300m distance threshold is the same as before.
 
+**Fourth round (v1.59.0) — noise at home. Read this before loosening any of it.**
+Reported as "the 'car is driving' notification fires almost every day while I am
+at home". The log showed the phone stationary indoors with the car parked 200-350m
+away (`dist=179..361m`) and GPS arriving in rare bursts after long silences
+(`gpsFixes=0, lastFix=1946s ago`, then dozens), with `vehEvid` of 5/6/15/17s and
+"drive detected" lines but no real drive. Two things in the engine turned indoor GPS
+noise into a departure:
+
+1. **One sample counted as a ride.** `checkSpeed` credited a fast sample the whole
+   interval since the previous sample (cap 15s) — more than the 10s
+   `gpsVehicleEvidenceMs` needs. A single noisy fix whose DERIVED speed read
+   ~15 m/s (a 100m position jump over ~6s) was therefore full vehicle evidence on
+   its own; the "tolerates a single spurious spike" claim in the old docs was false.
+2. **One far fix was a departure.** With the car at ~250m, one fix past 300m fired.
+
+**Fix, all four parts load-bearing** (native `ParkingForegroundService`/
+`GpsDecisionEngine` and PWA `#onPosition`/`#checkGps*` identically):
+- **Accuracy gate**: a fix worse than `GPS_MAX_FIX_ACCURACY_M` (50m) decides
+  nothing — no derived speed, no distance, no evidence. (Walk-away still sees it,
+  with no speed, so its window expiry and spot adoption keep working.)
+- **Derived speed ignores displacement inside the two fixes' combined error
+  circles** (unknown, not zero).
+- **Evidence continuity** (`GpsDecisionState.lastSampleAbove`): an interval is
+  credited only when BOTH ends are above the threshold and at most
+  `sampleCapMs` apart. First fast sample after slow ones credits 0; a long gap is
+  not continuity.
+- **Distance needs `GPS_DISTANCE_CONFIRMATIONS` (2) consecutive qualifying fixes**
+  (`farStreak`), measured as `distance - accuracy ≥ 300m`. A fix back inside the
+  threshold restarts the count; fixes dropped by the accuracy gate neither add nor
+  reset.
+
+**Why this does not repeat the v1.42.0 mistake** (a gate that disarmed real
+detection): none of these depends on where the user came from or on a higher speed
+bar. A real drive delivers accurate fixes, consecutive fast samples seconds apart
+and a distance that keeps growing, so it meets every condition within a few
+seconds; only isolated noise fails them. If a real drive ever fails to fire again,
+the heartbeat's `poorFixes=` and `vehEvid=` say which gate held it back — raise
+`GPS_MAX_FIX_ACCURACY_M` before touching the speed bar.
+
 ### Walk-away parking suggestion (`WalkAwayEngine` + `WalkAwayDetector`)
 
 `bluetoothAutoStart` saves a parking the instant the Bluetooth link drops.
@@ -2350,6 +2389,7 @@ round-trip, before the next stage builds on it.
 - [ ] Android APK (v1.57.0): "שתף בוואטסאפ" opens WhatsApp's chooser with the text; "שתף במייל" opens the mail app with subject and body; both texts contain the APK link and the browser link. PWA: same two buttons work in the browser; the update dialog's "עדכן עכשיו" reloads into the new version
 - [ ] Android APK (v1.58.0): on two real phones, "📲 שלח לטלפון החדש" -> Bluetooth/Quick Share -> on the new phone "📥 קבל מהטלפון הישן" -> vehicles, parkings, history and settings appear; permissions are asked again
 - [ ] CI (v1.57.0): after a push to `main`, the Releases page has `v<versionName>` with `FindMyCar.apk` and the CHANGELOG notes, and `releases/latest/download/FindMyCar.apk` downloads it
+- [ ] **Android APK (v1.59.0): park the car 200-350m from home, go inside and leave the phone indoors for an evening (GPS drive-away ON). No "🚗 מזוהה נסיעה" notification may appear.** In the `SERVICE` heartbeats, `vehEvid` stays 0s and `poorFixes=` shows ignored fixes when the GPS wakes. Then drive away for real: the suggestion must still arrive within a minute or two — if it does not, read `poorFixes=`/`vehEvid=` before changing anything
 - [ ] Android APK (v1.56.0): reconnect to the car's Bluetooth after a disconnect — the home-screen offer disappears (the car is about to move)
 - [ ] Android APK (v1.46.0): disconnect and then stay in the car / drive on (a red light or tunnel drop) — the notification still arrives immediately (the intended tradeoff), but within moments of the car resuming vehicle speed it must be WITHDRAWN from the shade — check the `WALK` category shows "withdrew the parking suggestion ... still moving at vehicle speed", and no `walkAwayModal` appears if you open the app right after
 - [ ] Android APK (v1.46.0): disconnect, then sit in the car for a few minutes before getting out — the notification is already showing from the moment of disconnect (not delayed until you get out), and must still be there (not withdrawn), since sitting still never crosses the abort-speed threshold

@@ -1,5 +1,5 @@
 export const CFG = Object.freeze({
-  version: '1.58.0',
+  version: '1.59.0',
   keys: Object.freeze({
     theme:             'fmc_theme_v1',
     vehicles:          'fmc_vehicles_v1',
@@ -30,6 +30,8 @@ export const CFG = Object.freeze({
   gpsVehicleEvidenceMs: 10000,  // ms accumulated above the threshold before the distance trigger may fire at all — distance says how far, never how
   gpsSpeedSampleCapMs:  15000,  // ms ceiling on how much any single sample may add, so one fast fix after a long gap can't fill the accumulator at once
   gpsDerivedSpeedMinIntervalMs: 5000, // ms — shortest interval a speed may be DERIVED over when the device reports none; below this, GPS jitter (20m of error 1s apart reads as 20 m/s) would fabricate vehicle evidence
+  gpsMaxFixAccuracyM:   50,     // m — a fix less accurate than this decides nothing (v1.59.0): indoors the GPS yields rare, badly-wrong positions whose derived speed and distance fabricated "your car seems to be driving" while the phone sat at home. Mirrors GPS_MAX_FIX_ACCURACY_M in ParkingForegroundService.kt
+  gpsDistanceConfirmations: 2,  // consecutive qualifying far fixes the distance trigger needs (v1.59.0) — one position jump is not a departure. Mirrors GPS_DISTANCE_CONFIRMATIONS
   gpsEvidenceTtlMs:     600000, // ms (10 min) — accumulated evidence expires after this long with no further above-threshold sample, so one ride early in a parking session can't leave the distance trigger armed for a plain walk hours later
   // Walk-away parking suggestion (Bluetooth disconnect -> offer to save the
   // spot). See CLAUDE.md "Walk-away parking suggestion". Since v1.46.0 the ask
@@ -104,6 +106,15 @@ export const CFG = Object.freeze({
   nominatim:         'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1',
   vehicleIcons:      ['🚗', '🚙', '🚕', '🚌', '🏎️', '🛻', '🚐', '🚑'],
   changelog: Object.freeze([
+    Object.freeze({
+      version: '1.59.0',
+      date: '2026-12-08',
+      items: Object.freeze([
+        'תוקן: ההודעה "מזוהה נסיעה — ייתכן שהרכב זז" שקפצה כמעט כל יום כשהטלפון היה בבית, כמה מאות מטרים מהרכב החונה. הסיבה: ה-GPS בתוך בניין מחזיר מדי פעם מיקום גרוע וקופץ, ועקיפה אחת כזו נספרה כראיה לנסיעה ודחפה את המרחק מעבר ל-300 מטר',
+        'קליטות GPS לא מדויקות (יותר מ-50 מטר) כבר לא משמשות להחלטה; ראיית נסיעה נספרת רק בין שתי דגימות מהירות רצופות; והמרחק מהרכב חייב להישמר בשתי קליטות רצופות, כשכל עיגול אי-הוודאות נמצא מעבר ל-300 מטר',
+        'נסיעה אמיתית מזוהה כרגיל — היא נותנת רצף דגימות מהירות מדויקות. ביומן האבחון, בשורת הדופק של שירות הרקע, מופיע poorFixes כשקליטות גרועות נפסלו',
+      ]),
+    }),
     Object.freeze({
       version: '1.58.0',
       date: '2026-12-05',

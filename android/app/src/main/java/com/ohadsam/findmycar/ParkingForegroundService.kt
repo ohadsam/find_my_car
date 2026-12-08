@@ -74,6 +74,12 @@ class ParkingForegroundService : Service() {
         private const val GPS_DERIVED_SPEED_MIN_INTERVAL_MS = 5000L
         private const val GPS_EVIDENCE_TTL_MS = 600_000L
         private const val GPS_DISTANCE_THRESHOLD_M = 300.0
+        // v1.59.0 — indoors the GPS delivers rare, badly-wrong fixes (accuracy
+        // 100m+, positions jumping 300m). Detection ignores any fix worse than
+        // this, and the distance trigger must hold for this many consecutive
+        // qualifying fixes. Mirrors CFG.gpsMaxFixAccuracyM / gpsDistanceConfirmations.
+        private const val GPS_MAX_FIX_ACCURACY_M = 50.0
+        private const val GPS_DISTANCE_CONFIRMATIONS = 2
         // A fix within this of a parked car counts as "the phone was at that
         // car" — what DriveVehiclePicker uses to tell which of several parked
         // vehicles a drive belongs to. Native-only: the PWA path picks the
@@ -257,6 +263,7 @@ class ParkingForegroundService : Service() {
     private var prevFixLat: Double? = null
     private var prevFixLng: Double? = null
     private var prevFixAt: Long? = null
+    private var prevFixAcc: Double? = null
 
     private var heartbeatReceiver: BroadcastReceiver? = null
     private var heartbeatPendingIntent: PendingIntent? = null
@@ -284,6 +291,8 @@ class ParkingForegroundService : Service() {
     // existing 5-minute heartbeat rather than logged per update, so it costs
     // zero extra entries against NativeLogStore's 200-entry cap.
     @Volatile private var gpsUpdatesSinceHeartbeat = 0
+    // Fixes ignored for being too inaccurate to decide anything from (v1.59.0).
+    @Volatile private var gpsPoorFixesSinceHeartbeat = 0
     @Volatile private var lastFixAt = 0L
     @Volatile private var lastFixDistanceM = -1.0
 
@@ -564,6 +573,11 @@ class ParkingForegroundService : Service() {
             val n = gpsUpdatesSinceHeartbeat
             gpsUpdatesSinceHeartbeat = 0
             sb.append(", gpsFixes=").append(n)
+            val poor = gpsPoorFixesSinceHeartbeat
+            gpsPoorFixesSinceHeartbeat = 0
+            // Present only when something was ignored, so a quiet line stays quiet —
+            // and "fixes arrive, nothing suggested" is decidable from one line.
+            if (poor > 0) sb.append(", poorFixes=").append(poor)
             if (lastFixAt > 0L) {
                 sb.append(", lastFix=").append((System.currentTimeMillis() - lastFixAt) / 1000).append("s ago")
                 if (lastFixDistanceM >= 0) sb.append(", dist=").append(lastFixDistanceM.toInt()).append("m")
@@ -901,6 +915,7 @@ class ParkingForegroundService : Service() {
         prevFixLat = null
         prevFixLng = null
         prevFixAt = null
+        prevFixAcc = null
     }
 
     // Stage 4 of the native background-detection migration (see CLAUDE.md
@@ -1024,6 +1039,20 @@ class ParkingForegroundService : Service() {
             val spots = parkedSpots(prefs)
             val now = System.currentTimeMillis()
 
+            // A fix this inaccurate decides nothing (v1.59.0). Indoors the GPS
+            // yields rare, badly-wrong positions — accuracy 100m+, jumping 300m —
+            // and derived speed and distance-from-the-car computed from them
+            // were what produced "your car seems to be driving" while the phone
+            // sat at home, a couple of hundred metres from the parked car.
+            // Walk-away still sees it (window expiry, spot adoption) but with no
+            // speed; everything below it never does.
+            val accuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else 0.0
+            if (accuracy > GPS_MAX_FIX_ACCURACY_M) {
+                gpsPoorFixesSinceHeartbeat++
+                runWalkAwayCheck(location, null, now)
+                return
+            }
+
             // A parking that did not exist on the previous fix starts a fresh
             // episode, exactly like a new parking always reset detection.
             val keys = spots.map { it.parkingKey }.toSet()
@@ -1040,9 +1069,13 @@ class ParkingForegroundService : Service() {
             val prevLat = prevFixLat
             val prevLng = prevFixLng
             val prevAt = prevFixAt
-            val movedSincePrev = if (prevLat != null && prevLng != null) {
+            val movedRaw = if (prevLat != null && prevLng != null) {
                 GpsMath.distanceMeters(location.latitude, location.longitude, prevLat, prevLng)
             } else null
+            // A displacement that fits inside the two fixes' combined error
+            // circles cannot be told from standing still, so no speed is
+            // derived from it (unknown, not zero: it is not evidence either way).
+            val movedSincePrev = if (movedRaw != null && movedRaw <= (prevFixAcc ?: 0.0) + accuracy) null else movedRaw
             val sincePrev = if (prevAt != null) now - prevAt else null
             val speed = GpsDecisionEngine.effectiveSpeed(
                 reported, movedSincePrev, sincePrev, GPS_DERIVED_SPEED_MIN_INTERVAL_MS,
@@ -1055,6 +1088,7 @@ class ParkingForegroundService : Service() {
                 prevFixLat = location.latitude
                 prevFixLng = location.longitude
                 prevFixAt = now
+                prevFixAcc = accuracy
             }
 
             // Attribute the drive the moment it starts — before checkSpeed()
@@ -1085,6 +1119,9 @@ class ParkingForegroundService : Service() {
                 GpsMath.distanceMeters(location.latitude, location.longitude, target.lat, target.lng)
             } else 0.0
             lastFixDistanceM = if (target != null) distance else -1.0
+            // The whole error circle must lie beyond the threshold: a fix 311m
+            // away with 40m of uncertainty may well be 270m away.
+            val provenDistance = (distance - accuracy).coerceAtLeast(0.0)
 
             val (afterSpeed, speedDecision) = GpsDecisionEngine.checkSpeed(
                 gpsShadowState, hasParking, gpsEnabled, speed,
@@ -1096,8 +1133,8 @@ class ParkingForegroundService : Service() {
             maybeRecordPendingGpsSuggestion(speedDecision, target)
 
             val (afterDistance, distanceDecision) = GpsDecisionEngine.checkDistance(
-                gpsShadowState, hasParking, gpsEnabled, distance,
-                GPS_DISTANCE_THRESHOLD_M, GPS_VEHICLE_EVIDENCE_MS,
+                gpsShadowState, hasParking, gpsEnabled, provenDistance,
+                GPS_DISTANCE_THRESHOLD_M, GPS_VEHICLE_EVIDENCE_MS, GPS_DISTANCE_CONFIRMATIONS,
             )
             gpsShadowState = afterDistance
             emitGpsShadowDecision("distance", distanceDecision)

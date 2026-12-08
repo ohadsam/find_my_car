@@ -591,6 +591,21 @@ step broken or skipped:
   `needsForeground` (surfaced as a toast) instead of silently doing nothing when
   foreground location is missing.
 
+## 4l. GPS noise gates (v1.59.0)
+
+- Confirm `ParkingForegroundService.onLocationShadow()` returns early for a fix with
+  accuracy above `GPS_MAX_FIX_ACCURACY_M` (still calling `runWalkAwayCheck(location, null, now)`),
+  derives no speed from a displacement inside the two fixes' error circles, and passes
+  `distance - accuracy` plus `GPS_DISTANCE_CONFIRMATIONS` to `checkDistance`.
+- Confirm `GpsDecisionEngine.checkSpeed` credits an interval only when
+  `lastSampleAbove` AND the gap is within `sampleCapMs` (a lone spike credits 0), and
+  `GpsDecisionEngineTest` still has the "lone spike" and "far fix confirmation" cases.
+- Confirm the JS twins in `js/app.js` (`#onPosition`, `#effectiveSpeed`,
+  `#checkGpsSpeed`, `#checkGpsDistance`) and `js/config.js`
+  (`gpsMaxFixAccuracyM` 50, `gpsDistanceConfirmations` 2) match the Kotlin constants.
+- Confirm none of these gates reads where the user came from or raises
+  `gpsSpeedThreshold` (the v1.42.0 lesson: no gate that can disarm real detection).
+
 ## 4k. In-app update + sharing (v1.57.0)
 
 - Confirm `android/app/build.gradle` `versionName` equals `js/config.js` `version` —
