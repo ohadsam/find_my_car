@@ -20,6 +20,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -80,6 +81,12 @@ class ParkingForegroundService : Service() {
         // qualifying fixes. Mirrors CFG.gpsMaxFixAccuracyM / gpsDistanceConfirmations.
         private const val GPS_MAX_FIX_ACCURACY_M = 50.0
         private const val GPS_DISTANCE_CONFIRMATIONS = 2
+        // v1.60.0 — a reported speed is only believed when the measured
+        // movement backs it up (>= this fraction of speed*dt) and the receiver
+        // does not itself call it uncertain (m/s). Mirrors
+        // CFG.gpsSpeedMinConsistency / gpsMaxSpeedAccuracyMps.
+        private const val GPS_SPEED_MIN_CONSISTENCY = 0.6
+        private const val GPS_MAX_SPEED_ACCURACY_MPS = 3.0
         // A fix within this of a parked car counts as "the phone was at that
         // car" — what DriveVehiclePicker uses to tell which of several parked
         // vehicles a drive belongs to. Native-only: the PWA path picks the
@@ -293,6 +300,10 @@ class ParkingForegroundService : Service() {
     @Volatile private var gpsUpdatesSinceHeartbeat = 0
     // Fixes ignored for being too inaccurate to decide anything from (v1.59.0).
     @Volatile private var gpsPoorFixesSinceHeartbeat = 0
+    // Reported vehicle-speed readings thrown away because the measured
+    // movement contradicted them (v1.60.0) — the signature of a phone that
+    // sat still while the receiver claimed it was driving.
+    @Volatile private var gpsContradictedSpeedsSinceHeartbeat = 0
     @Volatile private var lastFixAt = 0L
     @Volatile private var lastFixDistanceM = -1.0
 
@@ -578,6 +589,9 @@ class ParkingForegroundService : Service() {
             // Present only when something was ignored, so a quiet line stays quiet —
             // and "fixes arrive, nothing suggested" is decidable from one line.
             if (poor > 0) sb.append(", poorFixes=").append(poor)
+            val bad = gpsContradictedSpeedsSinceHeartbeat
+            gpsContradictedSpeedsSinceHeartbeat = 0
+            if (bad > 0) sb.append(", badSpeeds=").append(bad)
             if (lastFixAt > 0L) {
                 sb.append(", lastFix=").append((System.currentTimeMillis() - lastFixAt) / 1000).append("s ago")
                 if (lastFixDistanceM >= 0) sb.append(", dist=").append(lastFixDistanceM.toInt()).append("m")
@@ -1026,6 +1040,18 @@ class ParkingForegroundService : Service() {
             .filter { !(it.lat == 0.0 && it.lng == 0.0) }
             .map { ParkedSpot(it.id, "${it.id}@${it.lat},${it.lng}", it.lat, it.lng) }
 
+    /**
+     * When the fix was TAKEN, on the wall clock — its delivery time minus its
+     * age. Falls back to the delivery time when the platform gave no usable
+     * timestamp (mock providers, age out of range).
+     */
+    private fun fixWallTime(location: Location, deliveredAt: Long): Long {
+        val nanos = location.elapsedRealtimeNanos
+        if (nanos <= 0L) return deliveredAt
+        val ageMs = SystemClock.elapsedRealtime() - nanos / 1_000_000L
+        return if (ageMs in 0L..3_600_000L) deliveredAt - ageMs else deliveredAt
+    }
+
     private fun onLocationShadow(location: Location) {
         try {
             // Counted for the heartbeat's GPS summary. "GPS watch started" only
@@ -1037,7 +1063,13 @@ class ParkingForegroundService : Service() {
             val prefs = getSharedPreferences(WidgetDataPlugin.PREFS, Context.MODE_PRIVATE)
             val gpsEnabled = prefs.getBoolean(WidgetDataPlugin.KEY_GPS_AUTO_END_ENABLED, false)
             val spots = parkedSpots(prefs)
-            val now = System.currentTimeMillis()
+            // The FIX's own time, not the moment it was delivered (v1.60.0):
+            // fixes can arrive late and in bursts, and an interval measured
+            // between deliveries a second apart over positions a minute apart
+            // reads as a car doing 50 m/s.
+            val now = fixWallTime(location, System.currentTimeMillis())
+            val lastAt = prevFixAt
+            if (lastAt != null && now < lastAt) return // out of order: older than the baseline
 
             // A fix this inaccurate decides nothing (v1.59.0). Indoors the GPS
             // yields rare, badly-wrong positions — accuracy 100m+, jumping 300m —
@@ -1065,7 +1097,12 @@ class ParkingForegroundService : Service() {
             val lastVehicleSpeed = gpsLastVehicleSpeedAt
             if (lastVehicleSpeed != null && now - lastVehicleSpeed >= GPS_EVIDENCE_TTL_MS) resetGpsEpisode()
 
-            val reported = if (location.hasSpeed()) location.speed.toDouble() else null
+            var reported = if (location.hasSpeed()) location.speed.toDouble() else null
+            // The receiver itself says how sure it is of the speed (API 26+);
+            // a speed it calls uncertain is no evidence.
+            if (reported != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                location.hasSpeedAccuracy() && location.speedAccuracyMetersPerSecond > GPS_MAX_SPEED_ACCURACY_MPS
+            ) reported = null
             val prevLat = prevFixLat
             val prevLng = prevFixLng
             val prevAt = prevFixAt
@@ -1077,9 +1114,19 @@ class ParkingForegroundService : Service() {
             // derived from it (unknown, not zero: it is not evidence either way).
             val movedSincePrev = if (movedRaw != null && movedRaw <= (prevFixAcc ?: 0.0) + accuracy) null else movedRaw
             val sincePrev = if (prevAt != null) now - prevAt else null
+            // For walk-away (it needs walking-pace speeds, and tolerates a
+            // reported one over short intervals).
             val speed = GpsDecisionEngine.effectiveSpeed(
                 reported, movedSincePrev, sincePrev, GPS_DERIVED_SPEED_MIN_INTERVAL_MS,
             )
+            // For drive-away: only a speed the movement backs up.
+            val driveSpeed = GpsDecisionEngine.corroboratedSpeed(
+                reported, movedRaw, movedSincePrev, sincePrev,
+                GPS_DERIVED_SPEED_MIN_INTERVAL_MS, GPS_SPEED_MIN_CONSISTENCY,
+            )
+            if (reported != null && reported >= GPS_SPEED_THRESHOLD_MPS && driveSpeed == null &&
+                sincePrev != null && sincePrev >= GPS_DERIVED_SPEED_MIN_INTERVAL_MS
+            ) gpsContradictedSpeedsSinceHeartbeat++
             // Hold the baseline while the interval is still too short to derive
             // over, so it can actually grow past the minimum — advancing it on
             // every fix would keep every interval at the update period and make
@@ -1093,7 +1140,7 @@ class ParkingForegroundService : Service() {
 
             // Attribute the drive the moment it starts — before checkSpeed()
             // below credits this very sample to it.
-            if (speed != null && !speed.isNaN() && speed >= GPS_SPEED_THRESHOLD_MPS) {
+            if (driveSpeed != null && !driveSpeed.isNaN() && driveSpeed >= GPS_SPEED_THRESHOLD_MPS) {
                 if (gpsCandidate == null) {
                     gpsCandidate = DriveVehiclePicker.pick(spots, gpsNearSeen, location.latitude, location.longitude)
                     gpsCandidate?.let { c ->
@@ -1124,7 +1171,7 @@ class ParkingForegroundService : Service() {
             val provenDistance = (distance - accuracy).coerceAtLeast(0.0)
 
             val (afterSpeed, speedDecision) = GpsDecisionEngine.checkSpeed(
-                gpsShadowState, hasParking, gpsEnabled, speed,
+                gpsShadowState, hasParking, gpsEnabled, driveSpeed,
                 GPS_SPEED_THRESHOLD_MPS, GPS_SPEED_DURATION_MS, GPS_SPEED_SAMPLE_CAP_MS,
                 GPS_EVIDENCE_TTL_MS, now,
             )
@@ -1142,7 +1189,10 @@ class ParkingForegroundService : Service() {
 
             // Independent of everything above, and wrapped separately so a bug
             // in the newer feature can never break drive-away detection.
-            runWalkAwayCheck(location, speed, now)
+            // A vehicle speed the movement contradicts must not retract a
+            // parking suggestion either: unknown, not "the car is moving".
+            val walkSpeed = if (reported != null && reported >= GPS_SPEED_THRESHOLD_MPS && driveSpeed == null) null else speed
+            runWalkAwayCheck(location, walkSpeed, now)
         } catch (e: Exception) {
             Log.w(TAG, "onLocationShadow failed (non-fatal)", e)
         }
