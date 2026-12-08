@@ -22,6 +22,18 @@ data class GpsDecisionState(
     val lastSampleAt: Long? = null,
     val lastAboveThresholdAt: Long? = null,
     val endSuggested: Boolean = false,
+    /**
+     * Whether the previous KNOWN speed sample was at or above the vehicle
+     * threshold. Evidence is only credited for an interval BETWEEN two such
+     * samples (v1.59.0) — see [GpsDecisionEngine.checkSpeed].
+     */
+    val lastSampleAbove: Boolean = false,
+    /**
+     * Consecutive qualifying "far from the car" fixes seen so far (v1.59.0);
+     * [GpsDecisionEngine.checkDistance] only fires once this reaches the
+     * required confirmations, so one position spike cannot do it alone.
+     */
+    val farStreak: Int = 0,
 )
 
 /** Mirrors js/app.js's #suggestGpsEnd() — the only decision GPS ever makes. */
@@ -161,21 +173,30 @@ object GpsDecisionEngine {
         // since the last known reading, not since the last fix of any kind.
         if (speed == null || speed.isNaN()) return fresh to null
 
-        val delta = when (val last = fresh.lastSampleAt) {
-            null -> 0L // first sample of the session has no interval behind it
-            else -> (now - last).coerceIn(0L, sampleCapMs)
-        }
-
         // Deliberately NOT reset when a sample falls below the threshold: this
         // is accumulated vehicle time for the whole parking session, and a stop
         // at a traffic light does not make the preceding driving un-happen.
-        if (speed < speedThreshold) return fresh.copy(lastSampleAt = now) to null
+        if (speed < speedThreshold) return fresh.copy(lastSampleAt = now, lastSampleAbove = false) to null
+
+        // Credit the interval only when it lies BETWEEN two above-threshold
+        // samples that are close together (v1.59.0). Before, a single spurious
+        // sample — one noisy indoor fix whose derived speed read 15 m/s — was
+        // credited the whole time since the previous sample (up to the cap),
+        // which alone exceeded the evidence the distance trigger needs. That is
+        // how a phone sitting at home produced "your car seems to be driving"
+        // almost daily. A real drive supplies consecutive fast samples seconds
+        // apart; a lone spike supplies none, and a gap longer than the cap is
+        // not continuity, it is two unrelated moments.
+        val last = fresh.lastSampleAt
+        val gap = if (last == null) 0L else (now - last).coerceAtLeast(0L)
+        val delta = if (fresh.lastSampleAbove && last != null && gap <= sampleCapMs) gap else 0L
 
         val accum = fresh.speedAccumMs + delta
         val advanced = fresh.copy(
             speedAccumMs = accum,
             lastSampleAt = now,
             lastAboveThresholdAt = now,
+            lastSampleAbove = true,
         )
 
         return if (accum >= requiredAccumMs) suggestEnd(advanced) else advanced to null
@@ -204,11 +225,22 @@ object GpsDecisionEngine {
         distanceMeters: Double,
         distanceThreshold: Double,
         vehicleEvidenceMs: Long,
+        confirmationsRequired: Int = 1,
     ): Pair<GpsDecisionState, GpsDecision?> {
         if (!hasCurrentParking || state.endSuggested || !gpsAutoEndEnabled) return state to null
-        if (distanceMeters < distanceThreshold) return state to null
+        // Not far enough: the streak restarts. A spike out and back must not
+        // add up to a departure.
+        if (distanceMeters < distanceThreshold) {
+            return (if (state.farStreak == 0) state else state.copy(farStreak = 0)) to null
+        }
         if (state.speedAccumMs < vehicleEvidenceMs) return state to null
-        return suggestEnd(state)
+        // Far enough, with vehicle evidence — but a real departure keeps going
+        // further away, so it must hold for [confirmationsRequired] qualifying
+        // fixes in a row (v1.59.0). One fix 300m+ away (a position jump on a
+        // phone indoors) is not a drive.
+        val streak = state.farStreak + 1
+        if (streak < confirmationsRequired) return state.copy(farStreak = streak) to null
+        return suggestEnd(state.copy(farStreak = streak))
     }
 
     private fun suggestEnd(state: GpsDecisionState): Pair<GpsDecisionState, GpsDecision?> {

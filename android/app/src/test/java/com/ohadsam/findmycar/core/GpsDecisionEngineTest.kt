@@ -223,14 +223,51 @@ class GpsDecisionEngineTest {
     }
 
     @Test
-    fun `a single sample cannot contribute more than the sample cap`() {
+    fun `a long gap between two fast samples is not continuity and credits nothing`() {
         // A long gap with no fixes (app suspended while parked) followed by one
-        // fast sample must not dump the whole gap into the accumulator. Kept
-        // under evidenceTtl so this isolates the cap from the expiry rule.
+        // fast sample must not dump the whole gap into the accumulator — and
+        // since v1.59.0 it must not even credit the cap: two unrelated moments
+        // a minute apart are not one drive. Kept under evidenceTtl so this
+        // isolates the continuity rule from the expiry rule.
         val (s1, _) = speed(GpsDecisionState(), 20.0, now = 0L)
         val (s2, decision) = speed(s1, 20.0, now = 60_000L)
-        assertEquals(sampleCap, s2.speedAccumMs)
+        assertEquals(0L, s2.speedAccumMs)
         assertNull(decision)
+    }
+
+    @Test
+    fun `a lone spike after below-threshold samples credits no evidence`() {
+        // THE regression test for v1.59.0. A phone at home: slow samples, then
+        // ONE noisy fix whose speed reads far above the vehicle threshold. It
+        // used to be credited the whole interval since the previous sample
+        // (up to the cap, 15s) — more than the 10s the distance trigger needs
+        // — and with a car parked ~250m away, one position jump later fired
+        // "your car seems to be driving" while the user sat in the living room.
+        val (s1, _) = speed(GpsDecisionState(), 0.3, now = 0L)
+        val (s2, _) = speed(s1, 0.4, now = 10_000L)
+        val (s3, decision) = speed(s2, 15.0, now = 22_000L)
+        assertEquals(0L, s3.speedAccumMs)
+        assertNull(decision)
+        assertNull(distance(s3, 500.0).second)
+    }
+
+    @Test
+    fun `two isolated spikes with slow samples between them still credit nothing`() {
+        var state = GpsDecisionState()
+        var now = 0L
+        repeat(6) {
+            state = speed(state, 0.2, now).first; now += 5000L
+            state = speed(state, 14.0, now).first; now += 5000L
+        }
+        assertEquals(0L, state.speedAccumMs)
+    }
+
+    @Test
+    fun `the very next fast sample after a spike is what starts real accumulation`() {
+        val (s1, _) = speed(GpsDecisionState(), 0.3, now = 0L)
+        val (s2, _) = speed(s1, 12.0, now = 5000L)   // first fast sample: credits 0
+        val (s3, _) = speed(s2, 12.0, now = 10_000L) // continuity: credits 5s
+        assertEquals(5000L, s3.speedAccumMs)
     }
 
     // ── evidence expiry ────────────────────────────────
@@ -279,11 +316,11 @@ class GpsDecisionEngineTest {
         var state = GpsDecisionState()
         var now = 0L
         var decision: GpsDecision? = null
-        repeat(20) {
+        repeat(100) {
             val (next, d) = speed(state, 20.0, now)
             state = next
             if (d != null && decision == null) decision = d
-            now += 60_000L
+            now += 10_000L
         }
         assertTrue(now > evidenceTtl) // the drive outlasted the TTL
         assertEquals(GpsDecision.SuggestEnd, decision)
@@ -339,6 +376,35 @@ class GpsDecisionEngineTest {
     }
 
     @Test
+    fun `a single far fix is not a departure when confirmation is required`() {
+        // v1.59.0: one position 300m+ away — a jump on a phone indoors — must
+        // not fire; the next fix back near the car restarts the count.
+        val armed = GpsDecisionState(speedAccumMs = evidence)
+        fun far(s: GpsDecisionState, m: Double) = GpsDecisionEngine.checkDistance(
+            s, true, true, m, distanceThreshold, evidence, confirmationsRequired = 2,
+        )
+        val (s1, d1) = far(armed, 400.0)
+        assertNull(d1)
+        assertEquals(1, s1.farStreak)
+        val (s2, d2) = far(s1, 150.0) // back near the car: streak restarts
+        assertNull(d2)
+        assertEquals(0, s2.farStreak)
+        val (s3, d3) = far(s2, 420.0)
+        assertNull(d3)
+        val (_, d4) = far(s3, 450.0)  // second consecutive far fix: a real departure
+        assertEquals(GpsDecision.SuggestEnd, d4)
+    }
+
+    @Test
+    fun `without vehicle evidence far fixes do not even build a streak`() {
+        val (s, d) = GpsDecisionEngine.checkDistance(
+            GpsDecisionState(), true, true, 500.0, distanceThreshold, evidence, confirmationsRequired = 2,
+        )
+        assertNull(d)
+        assertEquals(0, s.farStreak)
+    }
+
+    @Test
     fun `distance check ignores no current parking`() {
         val state = GpsDecisionState(speedAccumMs = duration)
         val (newState, decision) = distance(state, 500.0, hasCurrentParking = false)
@@ -366,7 +432,7 @@ class GpsDecisionEngineTest {
     fun `speed and distance both crossing on the same update only suggests once`() {
         // Mirrors the real caller: speed is checked first, its resulting state
         // (both the fresh evidence and endSuggested) is what checkDistance sees.
-        val initial = GpsDecisionState(speedAccumMs = duration - 5000L, lastSampleAt = 0L)
+        val initial = GpsDecisionState(speedAccumMs = duration - 5000L, lastSampleAt = 0L, lastSampleAbove = true)
         val (afterSpeed, speedDecision) = speed(initial, 20.0, now = 6000L)
         assertEquals(GpsDecision.SuggestEnd, speedDecision)
 

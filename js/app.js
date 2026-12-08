@@ -38,6 +38,8 @@ class FindMyCarApp {
     gpsLastSpeedSampleAt: null,  // Date.now() of the previous speed sample, for the interval above
     gpsPrevFix:           null,  // {lat, lng, at} of the previous position fix, for deriving speed
     gpsLastAboveAt:       null,  // Date.now() of the last above-threshold sample, for CFG.gpsEvidenceTtlMs expiry
+    gpsLastSampleAbove:   false, // whether the previous known speed sample was at/above the threshold — evidence is credited only BETWEEN two such samples (v1.59.0)
+    gpsFarStreak:         0,     // consecutive qualifying far-from-the-car fixes (v1.59.0)
     gpsEndSuggested:      false, // true after GPS end suggestion shown this session
     gpsCandidateId:       null,  // vehicle the current drive was attributed to (PWA path; native decides itself)
     gpsEndVehicleId:      null,  // vehicle the open gpsEndModal is asking about
@@ -634,8 +636,12 @@ class FindMyCarApp {
     // parked vehicle (v1.51.0) and handed to the page via 'gpsSuggestion' —
     // deciding here too would ask twice, and could only ever see one vehicle.
     if (window.Capacitor?.isNativePlatform?.()) return;
-    this.#checkGpsSpeed(this.#effectiveSpeed(speed, lat, lng), lat, lng);
-    this.#checkGpsDistance(lat, lng);
+    // A fix this inaccurate decides nothing (v1.59.0) — see
+    // CFG.gpsMaxFixAccuracyM. Mirrors ParkingForegroundService.onLocationShadow.
+    const acc = Number.isFinite(accuracy) ? accuracy : 0;
+    if (acc > CFG.gpsMaxFixAccuracyM) return;
+    this.#checkGpsSpeed(this.#effectiveSpeed(speed, lat, lng, acc), lat, lng);
+    this.#checkGpsDistance(lat, lng, acc);
   }
 
   /**
@@ -1819,6 +1825,8 @@ class FindMyCarApp {
     this.#state.gpsLastSpeedSampleAt = null;
     this.#state.gpsPrevFix           = null;
     this.#state.gpsLastAboveAt       = null;
+    this.#state.gpsLastSampleAbove   = false;
+    this.#state.gpsFarStreak         = 0;
     this.#state.gpsEndSuggested      = false;
     this.#state.gpsCandidateId       = null;
   }
@@ -1873,23 +1881,28 @@ class FindMyCarApp {
   // exactly why #checkGpsDistance used to have no speed condition at all.
   // Deriving from the distance and time between consecutive fixes removes that
   // dependency, so requiring speed evidence can't disable detection on them.
-  #effectiveSpeed(reported, lat, lng) {
+  #effectiveSpeed(reported, lat, lng, acc = 0) {
     const prev    = this.#state.gpsPrevFix;
     const now     = Date.now();
     const elapsed = prev ? now - prev.at : null;
+    const moved   = prev ? Utils.distance(lat, lng, prev.lat, prev.lng) : null;
+    // A displacement inside the two fixes' combined error circles cannot be
+    // told from standing still, so nothing is derived from it (unknown, not 0).
+    const noise   = prev ? (prev.acc ?? 0) + acc : 0;
     // Hold the baseline while the interval is still too short to derive over,
     // so it can actually grow past the minimum — advancing it on every fix
     // would keep every interval at the update period (~1s) and make derivation
     // permanently unavailable.
     if (elapsed === null || elapsed >= CFG.gpsDerivedSpeedMinIntervalMs) {
-      this.#state.gpsPrevFix = { lat, lng, at: now };
+      this.#state.gpsPrevFix = { lat, lng, at: now, acc };
     }
     if (reported !== null && reported !== undefined && !Number.isNaN(reported) && reported > 0) return reported;
     // Consecutive fixes seconds apart are dominated by GPS jitter — 20m of
     // error over 1s reads as 20 m/s, past the vehicle threshold — so too short
     // an interval is reported as unknown rather than as fabricated evidence.
     if (elapsed === null || elapsed < CFG.gpsDerivedSpeedMinIntervalMs) return null;
-    return Utils.distance(lat, lng, prev.lat, prev.lng) / (elapsed / 1000);
+    if (moved <= noise) return null;
+    return moved / (elapsed / 1000);
   }
 
   // Accumulates time observed at vehicle speed, then suggests once enough has
@@ -1921,15 +1934,21 @@ class FindMyCarApp {
     if (speed === null || speed === undefined || Number.isNaN(speed)) return;
 
     const last = this.#state.gpsLastSpeedSampleAt;
-    // First sample of the session has no interval behind it; the cap stops a
-    // long gap with no fixes (screen off while parked) from being dumped into
-    // the accumulator by one fast sample.
-    const delta = last === null ? 0 : Math.min(Math.max(now - last, 0), CFG.gpsSpeedSampleCapMs);
+    const gap  = last === null ? 0 : Math.max(now - last, 0);
     this.#state.gpsLastSpeedSampleAt = now;
 
     // Deliberately NOT reset below the threshold: a stop at a traffic light
     // does not make the preceding driving un-happen.
-    if (speed < CFG.gpsSpeedThreshold) return;
+    if (speed < CFG.gpsSpeedThreshold) { this.#state.gpsLastSampleAbove = false; return; }
+
+    // Credit the interval only BETWEEN two above-threshold samples that are
+    // close together (v1.59.0): one spurious fast sample used to be credited
+    // the whole time since the previous sample (up to the cap), which alone
+    // exceeded the evidence the distance trigger needs. A real drive supplies
+    // consecutive fast samples seconds apart; a lone spike supplies none, and
+    // a gap beyond the cap is two unrelated moments, not continuity.
+    const delta = this.#state.gpsLastSampleAbove && last !== null && gap <= CFG.gpsSpeedSampleCapMs ? gap : 0;
+    this.#state.gpsLastSampleAbove = true;
 
     // Attribute the drive to one parked vehicle the moment it starts: the
     // nearest parked car to where the phone is when it first moves at vehicle
@@ -1958,14 +1977,18 @@ class FindMyCarApp {
   // GpsDecisionEngine.checkDistance(), including its vehicle-evidence gate:
   // distance says how FAR, never HOW, so walking 300m from the car used to
   // produce a "your car seems to have moved" suggestion.
-  #checkGpsDistance(lat, lng) {
+  #checkGpsDistance(lat, lng, acc = 0) {
     if (this.#state.gpsEndSuggested) return;
     if (!this.#getGpsSettings().enabled) return;
     const fromCar = this.#distanceFromParking(lat, lng);
-    if (fromCar === null || fromCar < CFG.gpsDistanceThreshold) return;
+    // The whole error circle must lie beyond the threshold, and it must hold
+    // for several fixes in a row (v1.59.0): one position jump is not a drive.
+    if (fromCar === null || fromCar - acc < CFG.gpsDistanceThreshold) { this.#state.gpsFarStreak = 0; return; }
     // The evidence this reads was already anchored and expiry-checked by
     // #checkGpsSpeed on this same position update — see its comments.
     if (this.#state.gpsSpeedAccumMs < CFG.gpsVehicleEvidenceMs) return;
+    this.#state.gpsFarStreak += 1;
+    if (this.#state.gpsFarStreak < CFG.gpsDistanceConfirmations) return;
     this.#suggestGpsEnd();
   }
 
