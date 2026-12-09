@@ -4,4 +4,6 @@
     <string name="title_activity_main">FindMyCar</string>
     <string name="package_name">com.ohadsam.findmycar</string>
     <string name="custom_url_scheme">com.ohadsam.findmycar</string>
+    <string name="perm_read_parking_label">Read parking spots</string>
+    <string name="perm_read_parking_desc">Lets the ClockWise app show where each of your vehicles is parked and the address.</string>
 </resources>

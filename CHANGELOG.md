@@ -5,6 +5,16 @@ Format: `[version] YYYY-MM-DD`
 
 ---
 
+## [1.62.0] — 2026-12-09
+
+### ClockWise יכול להציג את החניות
+
+- `ParkingProvider` (קריאה בלבד, authority `com.ohadsam.findmycar.public`, `call("parkings")`) מחזיר לכל רכב חונה: שם, אייקון, כתובת, קואורדינטות וזמן. מוגן בהרשאה `com.ohadsam.findmycar.permission.READ_PARKING` (מסוכנת: המשתמש מאשר פעם אחת ב-ClockWise).
+- הנתונים באים מאותו מראה (`vehicles_json`) שהווידג'טים קוראים, ולכן זה עובד גם כשהאפליקציה סגורה ובלי WebView.
+- לא נבדק על מכשיר אמיתי.
+
+---
+
 ## [1.61.0] — 2026-12-09
 
 ### "נראה שהרכב בנסיעה" כשהטלפון לא זז — סיבוב שלישי

@@ -1,5 +1,5 @@
 export const CFG = Object.freeze({
-  version: '1.61.0',
+  version: '1.62.0',
   keys: Object.freeze({
     theme:             'fmc_theme_v1',
     vehicles:          'fmc_vehicles_v1',
@@ -108,6 +108,13 @@ export const CFG = Object.freeze({
   nominatim:         'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1',
   vehicleIcons:      ['🚗', '🚙', '🚕', '🚌', '🏎️', '🛻', '🚐', '🚑'],
   changelog: Object.freeze([
+    Object.freeze({
+      version: '1.62.0',
+      date: '2026-12-09',
+      items: Object.freeze([
+        'האפליקציה ClockWise יכולה עכשיו להציג איפה כל רכב חונה והכתובת, בקריאה בלבד ובאישור חד-פעמי (הרשאה "קריאת חניות")',
+      ]),
+    }),
     Object.freeze({
       version: '1.61.0',
       date: '2026-12-09',

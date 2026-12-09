@@ -79,6 +79,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- Read-only: where each vehicle is parked, for the owner's ClockWise app. Only holders of READ_PARKING (the user grants it there). -->
+        <provider
+            android:name=".ParkingProvider"
+            android:authorities="com.ohadsam.findmycar.public"
+            android:exported="true"
+            android:permission="com.ohadsam.findmycar.permission.READ_PARKING"
+            android:readPermission="com.ohadsam.findmycar.permission.READ_PARKING" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -147,6 +155,11 @@
 
     <!-- Permissions -->
 
+    <permission
+        android:name="com.ohadsam.findmycar.permission.READ_PARKING"
+        android:protectionLevel="dangerous"
+        android:label="@string/perm_read_parking_label"
+        android:description="@string/perm_read_parking_desc" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

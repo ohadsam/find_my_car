@@ -379,6 +379,16 @@ with a different key over an existing install (forces an uninstall before every
 update). **Never delete or regenerate this file** — doing so breaks in-place upgrades
 for anyone who already installed a build signed with the old key.
 
+### ClockWise provider (v1.62.0)
+
+`ParkingProvider.kt` is a read-only `ContentProvider` for the owner's ClockWise app (ohadsam/clock_weather_widget). Authority
+`com.ohadsam.findmycar.public`, `call("parkings")` -> Bundle with `json`: an array of `{id, name, icon, address, lat, lng, timestamp}` for every vehicle
+that has a parking, built by `ParkingProvider.publicJson()` from the same `vehicles_json` mirror the widgets read (so no WebView is needed and it works
+while the app is closed). It is guarded by the custom `dangerous` permission `com.ohadsam.findmycar.permission.READ_PARKING` (manifest `permission`
++ `readPermission`, and re-checked with `checkCallingPermission` in `call`). Exported on purpose; never widen it, never add write methods, never put
+more than name/icon/address/position/time in it. Never declare a notification-listener, accessibility or SMS permission here (Google Play Protect
+blocks side-loaded apps that do). Mirror: ClockWise `docs/FINDMYCAR_INTEGRATION.md`.
+
 ### Native plugin interface contract
 
 `js/bluetooth-native.js`'s `NativeBluetoothController` must keep the exact same public
