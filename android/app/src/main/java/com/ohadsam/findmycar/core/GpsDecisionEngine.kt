@@ -34,6 +34,14 @@ data class GpsDecisionState(
      * required confirmations, so one position spike cannot do it alone.
      */
     val farStreak: Int = 0,
+    /** Length of the CURRENT unbroken run of above-threshold samples (v1.61.0). */
+    val runMs: Long = 0L,
+    /**
+     * Longest unbroken run seen (expires with the evidence). The distance trigger
+     * is armed by THIS, not by [speedAccumMs]: two unrelated noise blips each
+     * crediting a few seconds used to add up to "vehicle evidence" (v1.61.0).
+     */
+    val bestRunMs: Long = 0L,
 )
 
 /** Mirrors js/app.js's #suggestGpsEnd() — the only decision GPS ever makes. */
@@ -159,16 +167,23 @@ object GpsDecisionEngine {
         msSincePrev: Long?,
         minIntervalMs: Long,
         minConsistency: Double,
+        maxPlausibleSpeed: Double = MAX_PLAUSIBLE_SPEED_MPS,
     ): Double? {
         if (msSincePrev == null || msSincePrev <= 0L || msSincePrev < minIntervalMs) return null
         if (movedRawMeters == null || movedRawMeters.isNaN() || movedRawMeters < 0.0) return null
         val seconds = msSincePrev / 1000.0
         if (reportedSpeed != null && !reportedSpeed.isNaN() && reportedSpeed > 0.0) {
-            return if (movedRawMeters >= minConsistency * reportedSpeed * seconds) reportedSpeed else null
+            return if (reportedSpeed <= maxPlausibleSpeed && movedRawMeters >= minConsistency * reportedSpeed * seconds) reportedSpeed else null
         }
         val beyond = movedBeyondErrorMeters ?: return null
-        return if (beyond.isNaN() || beyond < 0.0) null else beyond / seconds
+        if (beyond.isNaN() || beyond < 0.0) return null
+        // A position jump (indoor multipath) reads as hundreds of m/s; no car
+        // here does 250 km/h, so such a fix is a glitch, not evidence (v1.61.0).
+        val v = beyond / seconds
+        return if (v > maxPlausibleSpeed) null else v
     }
+
+    const val MAX_PLAUSIBLE_SPEED_MPS = 70.0
 
     /**
      * @param speedThreshold m/s at or above which travel is taken to be
@@ -208,7 +223,7 @@ object GpsDecisionEngine {
         // this particular fix happened to carry a usable speed.
         val lastAbove = state.lastAboveThresholdAt
         val fresh = if (lastAbove != null && now - lastAbove >= evidenceTtlMs) {
-            state.copy(speedAccumMs = 0L, lastAboveThresholdAt = null)
+            state.copy(speedAccumMs = 0L, lastAboveThresholdAt = null, runMs = 0L, bestRunMs = 0L)
         } else state
 
         // An unknown speed is not evidence of anything — including not evidence
@@ -222,7 +237,7 @@ object GpsDecisionEngine {
         // Deliberately NOT reset when a sample falls below the threshold: this
         // is accumulated vehicle time for the whole parking session, and a stop
         // at a traffic light does not make the preceding driving un-happen.
-        if (speed < speedThreshold) return fresh.copy(lastSampleAt = now, lastSampleAbove = false) to null
+        if (speed < speedThreshold) return fresh.copy(lastSampleAt = now, lastSampleAbove = false, runMs = 0L) to null
 
         // Credit the interval only when it lies BETWEEN two above-threshold
         // samples that are close together (v1.59.0). Before, a single spurious
@@ -238,8 +253,11 @@ object GpsDecisionEngine {
         val delta = if (fresh.lastSampleAbove && last != null && gap <= sampleCapMs) gap else 0L
 
         val accum = fresh.speedAccumMs + delta
+        val run = if (delta > 0L) fresh.runMs + delta else 0L
         val advanced = fresh.copy(
             speedAccumMs = accum,
+            runMs = run,
+            bestRunMs = maxOf(fresh.bestRunMs, run),
             lastSampleAt = now,
             lastAboveThresholdAt = now,
             lastSampleAbove = true,
@@ -279,7 +297,7 @@ object GpsDecisionEngine {
         if (distanceMeters < distanceThreshold) {
             return (if (state.farStreak == 0) state else state.copy(farStreak = 0)) to null
         }
-        if (state.speedAccumMs < vehicleEvidenceMs) return state to null
+        if (state.bestRunMs < vehicleEvidenceMs) return state to null
         // Far enough, with vehicle evidence — but a real departure keeps going
         // further away, so it must hold for [confirmationsRequired] qualifying
         // fixes in a row (v1.59.0). One fix 300m+ away (a position jump on a

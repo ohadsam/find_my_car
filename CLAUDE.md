@@ -1299,6 +1299,15 @@ the only thing between a stationary phone and the notification.
   contradicted) next to `poorFixes=`, so "fires with no movement" is decidable
   from one line: `badSpeeds>0` = the receiver was lying, this gate caught it.
 
+**Sixth round (v1.61.0) — evidence is one unbroken run, and glitches are not speeds.**
+v1.60.0's log (no `badSpeeds=`) still showed "drive detected" several times a night
+at home and one notification. `speedAccumMs` SUMMED separate noise blips (6s + 6s ≥ 10s)
+and the car at 200-360m was already near the 300m bar; a `dist=2281m` fix showed an
+outright position jump. Now the distance trigger is armed by `bestRunMs` (longest
+unbroken run of above-threshold samples; a below-threshold sample zeroes `runMs`),
+not by the sum, and a speed above `MAX_PLAUSIBLE_SPEED_MPS` (70, = `CFG.gpsMaxPlausibleSpeed`)
+is unknown. A real drive still arms within seconds. Heartbeat `vehEvid=` is `bestRunMs`.
+
 ### Walk-away parking suggestion (`WalkAwayEngine` + `WalkAwayDetector`)
 
 `bluetoothAutoStart` saves a parking the instant the Bluetooth link drops.

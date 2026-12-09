@@ -359,7 +359,7 @@ class GpsDecisionEngineTest {
 
     @Test
     fun `partial vehicle evidence is still not enough for the distance trigger`() {
-        val state = GpsDecisionState(speedAccumMs = evidence - 1)
+        val state = GpsDecisionState(speedAccumMs = evidence - 1, bestRunMs = evidence - 1)
         val (_, decision) = distance(state, 500.0)
         assertNull(decision)
     }
@@ -368,7 +368,7 @@ class GpsDecisionEngineTest {
     fun `distance past the threshold with vehicle evidence suggests end`() {
         // A real drive: the distance trigger still fires long before the
         // speed trigger's full accumulated duration is reached.
-        val state = GpsDecisionState(speedAccumMs = evidence, lastSampleAt = 5000L)
+        val state = GpsDecisionState(speedAccumMs = evidence, bestRunMs = evidence, lastSampleAt = 5000L)
         val (newState, decision) = distance(state, 300.0)
         assertEquals(GpsDecision.SuggestEnd, decision)
         assertTrue(newState.endSuggested)
@@ -379,7 +379,7 @@ class GpsDecisionEngineTest {
     fun `a single far fix is not a departure when confirmation is required`() {
         // v1.59.0: one position 300m+ away — a jump on a phone indoors — must
         // not fire; the next fix back near the car restarts the count.
-        val armed = GpsDecisionState(speedAccumMs = evidence)
+        val armed = GpsDecisionState(speedAccumMs = evidence, bestRunMs = evidence)
         fun far(s: GpsDecisionState, m: Double) = GpsDecisionEngine.checkDistance(
             s, true, true, m, distanceThreshold, evidence, confirmationsRequired = 2,
         )
@@ -491,5 +491,37 @@ class GpsDecisionEngineTest {
             assertNull(decision)
         }
         assertEquals(0L, state.speedAccumMs)
+    }
+
+    // ── v1.61.0: evidence is one unbroken run; impossible speeds are glitches ──
+
+    @Test
+    fun `two separate blips never add up to distance evidence`() {
+        var state = GpsDecisionState()
+        var now = 0L
+        // blip 1: two fast samples (credits 6s), then a slow one breaks the run
+        for (v in listOf(12.0, 12.0, 1.0)) { now += 6000L; state = speed(state, v, now).first }
+        // blip 2: the same again
+        for (v in listOf(12.0, 12.0, 1.0)) { now += 6000L; state = speed(state, v, now).first }
+        assertEquals(true, state.speedAccumMs >= 12_000L)
+        assertEquals(6000L, state.bestRunMs)
+        val (_, decision) = distance(state, 500.0)
+        assertNull(decision)
+    }
+
+    @Test
+    fun `an unbroken run arms the distance trigger`() {
+        var state = GpsDecisionState()
+        var now = 0L
+        repeat(4) { now += 5000L; state = speed(state, 12.0, now).first }
+        assertEquals(true, state.bestRunMs >= evidence)
+        assertEquals(GpsDecision.SuggestEnd, distance(state, 500.0).second)
+    }
+
+    @Test
+    fun `a position jump implying an impossible speed is ignored`() {
+        // 2000m beyond the error circles in 6s = 333 m/s
+        assertNull(corroborated(null, 2000.0, 2000.0, 6000L))
+        assertNull(corroborated(150.0, 2000.0, null, 6000L))
     }
 }
