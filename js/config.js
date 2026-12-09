@@ -1,5 +1,5 @@
 export const CFG = Object.freeze({
-  version: '1.60.0',
+  version: '1.61.0',
   keys: Object.freeze({
     theme:             'fmc_theme_v1',
     vehicles:          'fmc_vehicles_v1',
@@ -33,6 +33,7 @@ export const CFG = Object.freeze({
   gpsMaxFixAccuracyM:   50,     // m — a fix less accurate than this decides nothing (v1.59.0): indoors the GPS yields rare, badly-wrong positions whose derived speed and distance fabricated "your car seems to be driving" while the phone sat at home. Mirrors GPS_MAX_FIX_ACCURACY_M in ParkingForegroundService.kt
   gpsSpeedMinConsistency: 0.6,  // (v1.60.0) a reported speed is believed only if the measured movement is at least this fraction of speed*time — the receiver sometimes reports 10+ m/s for a phone lying still, outdoors too. Mirrors GPS_SPEED_MIN_CONSISTENCY (the Kotlin side also drops speeds the receiver itself calls uncertain, GPS_MAX_SPEED_ACCURACY_MPS, which the web API does not expose)
   gpsDistanceConfirmations: 2,  // consecutive qualifying far fixes the distance trigger needs (v1.59.0) — one position jump is not a departure. Mirrors GPS_DISTANCE_CONFIRMATIONS
+  gpsMaxPlausibleSpeed: 70,     // m/s — a derived/reported speed above this is a position glitch, not a car (v1.61.0); keep equal to GpsDecisionEngine.MAX_PLAUSIBLE_SPEED_MPS
   gpsEvidenceTtlMs:     600000, // ms (10 min) — accumulated evidence expires after this long with no further above-threshold sample, so one ride early in a parking session can't leave the distance trigger armed for a plain walk hours later
   // Walk-away parking suggestion (Bluetooth disconnect -> offer to save the
   // spot). See CLAUDE.md "Walk-away parking suggestion". Since v1.46.0 the ask
@@ -107,6 +108,15 @@ export const CFG = Object.freeze({
   nominatim:         'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1',
   vehicleIcons:      ['🚗', '🚙', '🚕', '🚌', '🏎️', '🛻', '🚐', '🚑'],
   changelog: Object.freeze([
+    Object.freeze({
+      version: '1.61.0',
+      date: '2026-12-09',
+      items: Object.freeze([
+        'תיקון נוסף להודעה "נראה שהרכב בנסיעה" שקפצה כשהטלפון עמד במקום: ראיה לנסיעה חייבת להיות רצף אחד של מהירות, ולא כמה רעשים קצרים שנסכמים יחד',
+        'קפיצת מיקום שמשתמעת ממנה מהירות בלתי אפשרית (מעל 250 קמ"ש) נחשבת תקלת GPS ונזרקת',
+        'בשורת הדופק vehEvid= מציג עכשיו את הרצף הארוך ביותר',
+      ]),
+    }),
     Object.freeze({
       version: '1.60.0',
       date: '2026-12-08',

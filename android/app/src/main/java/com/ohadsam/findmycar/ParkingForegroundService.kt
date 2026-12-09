@@ -602,7 +602,7 @@ class ParkingForegroundService : Service() {
             // depend on it (distance needs GPS_VEHICLE_EVIDENCE_MS of it before
             // it may fire at all), so "fixes arrive, distance is large, nothing
             // suggested" is only decidable with this number in the line.
-            sb.append(", vehEvid=").append(gpsShadowState.speedAccumMs / 1000).append('s')
+            sb.append(", vehEvid=").append(gpsShadowState.bestRunMs / 1000).append('s')
         } else {
             sb.append(", gpsWatch=off")
         }
